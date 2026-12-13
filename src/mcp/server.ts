@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
 import { OmniFocus } from '../lib/omnifocus.js';
 
@@ -306,7 +307,27 @@ server.tool(
   }
 );
 
-export async function runMcpServer() {
-  const transport = new StdioServerTransport();
+export async function runMcpServer(http?: { port: number; allowedHosts?: string[] }) {
+  if (!http) {
+    await server.connect(new StdioServerTransport());
+    return;
+  }
+  // shortcut: one stateless transport shared by every request, so two clients sending the same
+  // JSON-RPC id at once can cross replies, and SDKs after 1.25 refuse the reuse. Build a server
+  // per session when a second client appears or the SDK is upgraded.
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
+    allowedHosts: http.allowedHosts,
+    enableDnsRebindingProtection: !!http.allowedHosts,
+  });
   await server.connect(transport);
+  // Loopback only: there is no auth here, so whatever fronts this port is the access control.
+  Bun.serve({
+    hostname: '127.0.0.1',
+    port: http.port,
+    idleTimeout: 120, // a full-database JXA call outlasts Bun's 10 s default
+    fetch: (req) =>
+      new URL(req.url).pathname === '/mcp' ? transport.handleRequest(req) : new Response(null, { status: 404 }),
+  });
 }
