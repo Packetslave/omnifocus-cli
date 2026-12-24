@@ -3,6 +3,7 @@ import { outputJson } from '../lib/output.js';
 import { parseBoolean, parseNumber, withErrorHandling } from '../lib/command-utils.js';
 import { OmniFocus } from '../lib/omnifocus.js';
 import { parseDateTime } from '../lib/dates.js';
+import { saveTaskAttachments } from '../lib/attachments.js';
 import type { TaskFilters, UpdateTaskOptions } from '../types.js';
 
 export function configureTaskCreation(command: Command): void {
@@ -151,6 +152,27 @@ export function createTaskCommand(): Command {
         const of = new OmniFocus();
         const task = await of.getTask(idOrName);
         outputJson(task);
+      })
+    );
+
+  command
+    .command('attachments <idOrName>')
+    .description("List a task's attachments, or save them into a directory")
+    .option('-s, --save <dir>', 'Write the attachments into this directory; never overwrites')
+    .option('-i, --index <n>', 'Only the attachment at this index, from 0', parseNumber)
+    .action(
+      withErrorHandling(async (idOrName, options) => {
+        const of = new OmniFocus();
+        if (options.save !== undefined) {
+          outputJson(await saveTaskAttachments(of, idOrName, options.save, options.index));
+          return;
+        }
+        const { attachments } = await of.listTaskAttachments(idOrName);
+        outputJson(
+          options.index === undefined
+            ? attachments
+            : attachments.filter((a) => a.index === options.index)
+        );
       })
     );
 

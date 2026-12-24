@@ -1169,6 +1169,32 @@ export function getTask(args: { idOrName: string }) {
   return serializeTask(resolveTask(args.idOrName));
 }
 
+/** `bytes` is null when the attachment has no file contents, such as a directory wrapper. */
+export function serializeAttachment(file: FileWrapper, index: number) {
+  return {
+    index,
+    filename: file.preferredFilename || file.filename || '',
+    bytes: file.contents ? file.contents.length : null,
+  };
+}
+
+export function listTaskAttachments(args: { idOrName: string }) {
+  const task = resolveTask(args.idOrName);
+  return {
+    taskId: task.id.primaryKey,
+    attachments: task.attachments.map((file, index) => serializeAttachment(file, index)),
+  };
+}
+
+export function getTaskAttachment(args: { idOrName: string; index: number }) {
+  const task = resolveTask(args.idOrName);
+  const file = task.attachments[args.index];
+  if (!file) fail('not_found', `Task has no attachment at index ${args.index}`);
+  const contents = file.contents;
+  if (!contents) fail('invalid', `Attachment ${args.index} has no file contents`);
+  return { ...serializeAttachment(file, args.index), base64: contents.toBase64() };
+}
+
 export function createTask(args: TaskChanges & { name: string }) {
   const { parent, project, ...changes } = args;
   const destination = resolveTaskParent({ parent, project }) ?? null;

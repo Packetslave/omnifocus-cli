@@ -64,7 +64,18 @@ of task update <name|id> [options]
 
 of task view <name|id>              # View details
 of task delete <name|id>            # Delete task
+
+of task attachments <name|id>       # List attachments: index, filename, bytes
+  --save <dir>                      # Write them into <dir>; never overwrites
+  --index <n>                       # Only the attachment at index n
 ```
+
+Attachments include images pasted into a note, which leave the note itself
+almost empty. Each saved file keeps its OmniFocus name, minus any path parts;
+names that repeat within a task (OmniFocus calls many screenshots `Image.png`)
+get their index before the extension. Each file crosses the bridge whole, so
+one attachment is limited to about 96 MB. MCP clients can list attachments with
+`list_task_attachments`; there is no MCP tool that returns file contents.
 
 ### Projects
 

@@ -84,6 +84,22 @@ function place<Item, Parent>(
   model.setParent(item, parent);
 }
 
+/** A file attachment: `contents` is null for a directory wrapper, as in OmniFocus. */
+export class FakeFileWrapper {
+  readonly contents: { length: number; toBase64(): string } | null;
+  constructor(
+    public preferredFilename: string | null,
+    data: Uint8Array | null,
+    public filename: string | null = preferredFilename
+  ) {
+    this.contents = data && {
+      length: data.length,
+      toBase64: () => Buffer.from(data).toString('base64'),
+    };
+    return strict(this);
+  }
+}
+
 export function fakeDatabase() {
   let counter = 0;
   const inboxTasks: FakeTask[] = [];
@@ -175,6 +191,7 @@ export function fakeDatabase() {
     completionDate: Date | null = null;
     dropDate: Date | null = null;
     repetitionRule: object | null = null;
+    attachments: FakeFileWrapper[] = [];
     assignedContainer: unknown = null;
     /** Set by a test to stand in for a status OmniFocus derives, such as Overdue or Blocked. */
     statusOverride: string | null = null;

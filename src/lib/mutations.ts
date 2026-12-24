@@ -160,6 +160,11 @@ export const folderCreate = z.strictObject({
   parent: name.optional().describe('Parent folder ID or unique name; omit for the library root'),
 });
 
+export const attachmentReference = z.strictObject({
+  idOrName: name.describe('Task ID or unique name'),
+  index: z.number().int().nonnegative().describe('Attachment index, from 0'),
+});
+
 // Read arguments. The MCP tools and the library parse the same schemas, so a
 // filter the CLI passes is checked exactly as a tool argument is. A filter is
 // a non-empty string: null and "" would otherwise read as "no filter" and

@@ -96,6 +96,14 @@ export const TOOLS: ToolDefinition[] = [
     run: async (of, { idOrName }) => taskResult(await of.getTask(idOrName)),
   }),
   tool({
+    name: 'list_task_attachments',
+    description:
+      "List a task's attachments: index, filename, and size in bytes (null when it has no file contents)",
+    readOnly: true,
+    inputSchema: reference('Task ID or unique name'),
+    run: async (of, { idOrName }) => (await of.listTaskAttachments(idOrName)).attachments,
+  }),
+  tool({
     name: 'create_task',
     description: 'Create a task in the Inbox, in a project, or under an existing parent task',
     readOnly: false,

@@ -10,6 +10,7 @@ import {
 import { consentPreflight, OMNIFOCUS_BUNDLE_ID } from './consent.js';
 import { OmniFocusError } from './errors.js';
 import {
+  attachmentReference,
   folderCreate,
   folderFilters,
   folderUpdate,
@@ -49,10 +50,14 @@ import type {
   UpdateFolderOptions,
   CreateFolderResult,
   Deleted,
+  TaskAttachments,
+  TaskAttachmentData,
 } from '../types.js';
 
 // list_perspective_tasks waits for OmniFocus to redraw the front window.
 const PERSPECTIVE_TIMEOUT_MS = 60_000;
+const ATTACHMENT_TIMEOUT_MS = 120_000;
+const ATTACHMENT_MAX_OUTPUT_BYTES = 128 * 1024 * 1024;
 
 export class OmniFocus {
   private executeJXA = runOsascript;
@@ -74,7 +79,8 @@ export class OmniFocus {
     writes: boolean,
     operation: (args: A) => R,
     args: A,
-    timeoutMs = DEFAULT_TIMEOUT_MS
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    maxOutputBytes?: number
   ): Promise<R> {
     const timing: BridgeTiming | undefined = this.timings && {};
     if (timing) this.timings?.push(timing);
@@ -82,7 +88,7 @@ export class OmniFocus {
     const deadline = Date.now() + timeoutMs;
     const script = wrapOmniScript(composeOmniScript(operation, args, deadline), timeoutMs);
     try {
-      return decodeOmniResult<R>(await this.executeJXA(script, timeoutMs), timing);
+      return decodeOmniResult<R>(await this.executeJXA(script, timeoutMs, maxOutputBytes), timing);
     } catch (error) {
       if (!(error instanceof OmniFocusError)) throw error;
       if (!writes) {
@@ -102,9 +108,19 @@ export class OmniFocus {
 
   /** Runs an operation that only reads, so no failure of it changes anything. */
   private read<R>(operation: () => R): Promise<R>;
-  private read<A, R>(operation: (args: A) => R, args: A, timeoutMs?: number): Promise<R>;
-  private read<A, R>(operation: (args: A) => R, args?: A, timeoutMs?: number): Promise<R> {
-    return this.run(false, operation, args as A, timeoutMs);
+  private read<A, R>(
+    operation: (args: A) => R,
+    args: A,
+    timeoutMs?: number,
+    maxOutputBytes?: number
+  ): Promise<R>;
+  private read<A, R>(
+    operation: (args: A) => R,
+    args?: A,
+    timeoutMs?: number,
+    maxOutputBytes?: number
+  ): Promise<R> {
+    return this.run(false, operation, args as A, timeoutMs, maxOutputBytes);
   }
 
   /** Runs an operation that changes the database. */
@@ -131,6 +147,22 @@ export class OmniFocus {
 
   async getTask(idOrName: string): Promise<Task> {
     return this.read(omni.getTask, { idOrName });
+  }
+
+  async listTaskAttachments(idOrName: string): Promise<TaskAttachments> {
+    return this.read(omni.listTaskAttachments, { idOrName });
+  }
+
+  /** Reads one attachment's contents, base64-encoded. */
+  async getTaskAttachment(idOrName: string, index: number): Promise<TaskAttachmentData> {
+    // shortcut: the file crosses the bridge whole, as base64 (~1.33x its size), within
+    // 120 s and 128 MB; stream it through a temp file if larger attachments matter.
+    return this.read(
+      omni.getTaskAttachment,
+      parseArguments(attachmentReference, { idOrName, index }),
+      ATTACHMENT_TIMEOUT_MS,
+      ATTACHMENT_MAX_OUTPUT_BYTES
+    );
   }
 
   async createTask(options: CreateTaskOptions): Promise<Task> {

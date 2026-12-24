@@ -12,6 +12,9 @@ import type {
 
 // Result types follow the functions that produce them inside OmniFocus.
 export type Task = ReturnType<typeof omni.serializeTask>;
+export type TaskAttachments = ReturnType<typeof omni.listTaskAttachments>;
+export type TaskAttachment = TaskAttachments['attachments'][number];
+export type TaskAttachmentData = ReturnType<typeof omni.getTaskAttachment>;
 export type Project = ReturnType<typeof omni.serializeProject>;
 export type Tag = ReturnType<typeof omni.serializeTag>;
 export type Folder = omni.SerializedFolder;

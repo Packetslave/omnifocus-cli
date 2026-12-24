@@ -32,6 +32,7 @@ const readOnly = [
   'list_perspectives',
   'list_projects',
   'list_tags',
+  'list_task_attachments',
   'list_tasks',
   'search_tasks',
   'search_tools',
@@ -71,7 +72,7 @@ describe('capability modes', () => {
     const client = await connect();
     clients.push(client);
     const tools = (await client.listTools()).tools.map((tool) => tool.name);
-    expect(tools.length).toBe(38);
+    expect(tools.length).toBe(39);
     expect(tools.sort()).toEqual([...readOnly, ...excluded].sort());
     expect(client.getServerVersion()).toMatchObject({
       name: 'omnifocus',
