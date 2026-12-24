@@ -84,6 +84,31 @@ function place<Item, Parent>(
   model.setParent(item, parent);
 }
 
+export const FileWrapperType = { File: 'file', Directory: 'directory', Link: 'link' } as const;
+
+/**
+ * A file attachment. Pass null data for a package or directory: reading its
+ * `contents` throws, as NSFileWrapper raises on regularFileContents for it.
+ */
+export class FakeFileWrapper {
+  readonly type: string;
+  readonly _data: Uint8Array | null;
+  constructor(
+    public preferredFilename: string | null,
+    data: Uint8Array | null,
+    public filename: string | null = preferredFilename
+  ) {
+    this._data = data;
+    this.type = data ? FileWrapperType.File : FileWrapperType.Directory;
+    return strict(this);
+  }
+  get contents() {
+    const data = this._data;
+    if (!data) throw new Error('regularFileContents is only valid for a regular file');
+    return { length: data.length, toBase64: () => Buffer.from(data).toString('base64') };
+  }
+}
+
 export function fakeDatabase() {
   let counter = 0;
   const inboxTasks: FakeTask[] = [];
@@ -175,6 +200,7 @@ export function fakeDatabase() {
     completionDate: Date | null = null;
     dropDate: Date | null = null;
     repetitionRule: object | null = null;
+    attachments: FakeFileWrapper[] = [];
     assignedContainer: unknown = null;
     /** Set by a test to stand in for a status OmniFocus derives, such as Overdue or Blocked. */
     statusOverride: string | null = null;
@@ -522,6 +548,7 @@ export function fakeDatabase() {
   >;
 
   const context = {
+    FileWrapper: { Type: FileWrapperType },
     Task: FakeTask,
     Project: FakeProject,
     Tag: FakeTag,

@@ -63,11 +63,12 @@ export function wrapOmniScript(omniScript: string, timeoutMs = DEFAULT_TIMEOUT_M
 
 export async function runOsascript(
   script: string,
-  timeoutMs = DEFAULT_TIMEOUT_MS
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  maxOutputBytes = MAX_OUTPUT_BYTES
 ): Promise<string> {
   const osascript = execFileAsync('osascript', ['-l', 'JavaScript', '-'], {
     timeout: timeoutMs,
-    maxBuffer: MAX_OUTPUT_BYTES,
+    maxBuffer: maxOutputBytes,
   });
   // osascript's exit status reports failures; ignore EPIPE if it exits before reading stdin.
   osascript.child.stdin?.on('error', () => {});
@@ -83,7 +84,7 @@ export async function runOsascript(
     if (failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
       throw new OmniFocusError(
         'bridge_error',
-        `OmniFocus returned more than ${MAX_OUTPUT_BYTES / 1024 / 1024} MB. Narrow the request.`,
+        `OmniFocus returned more than ${maxOutputBytes / 1024 / 1024} MB. Narrow the request.`,
         { cause: error }
       );
     }

@@ -1169,6 +1169,37 @@ export function getTask(args: { idOrName: string }) {
   return serializeTask(resolveTask(args.idOrName));
 }
 
+/**
+ * `bytes` is null for anything but a regular file, such as a package (.rtfd)
+ * or a link: only a regular file's `contents` is read, because NSFileWrapper
+ * raises on `regularFileContents` for the others.
+ */
+export function serializeAttachment(file: FileWrapper, index: number) {
+  const contents = file.type === FileWrapper.Type.File ? file.contents : null;
+  return {
+    index,
+    filename: file.preferredFilename || file.filename || '',
+    bytes: contents ? contents.length : null,
+  };
+}
+
+export function listTaskAttachments(args: { idOrName: string }) {
+  const task = resolveTask(args.idOrName);
+  return {
+    taskId: task.id.primaryKey,
+    attachments: task.attachments.map((file, index) => serializeAttachment(file, index)),
+  };
+}
+
+export function getTaskAttachment(args: { idOrName: string; index: number }) {
+  const task = resolveTask(args.idOrName);
+  const file = task.attachments[args.index];
+  if (!file) fail('not_found', `Task has no attachment at index ${args.index}`);
+  const contents = file.type === FileWrapper.Type.File ? file.contents : null;
+  if (!contents) fail('invalid', `Attachment ${args.index} is not a regular file`);
+  return { ...serializeAttachment(file, args.index), base64: contents.toBase64() };
+}
+
 export function createTask(args: TaskChanges & { name: string }) {
   const { parent, project, ...changes } = args;
   const destination = resolveTaskParent({ parent, project }) ?? null;

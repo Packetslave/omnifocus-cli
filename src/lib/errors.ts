@@ -92,7 +92,8 @@ export function errorResponse(error: unknown) {
         name: 'cli_error',
         detail: error.message,
         statusCode: error.statusCode,
-        // Arguments are rejected before OmniFocus is contacted.
+        // Usually arguments rejected before OmniFocus is contacted; saving an attachment
+        // can also fail here after reading it, without changing the database.
         changes: 'none' as Changes,
       },
     };
