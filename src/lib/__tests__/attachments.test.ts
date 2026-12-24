@@ -146,6 +146,7 @@ describe('task attachments', () => {
     });
     expect(execute).toHaveBeenCalledTimes(1);
     expect(await readdir(directory)).toEqual(['Image-1.png']);
+    expect(await readFile(join(directory, 'Image-1.png'), 'utf8')).toBe('keep');
   });
 
   it('does not create the directory when nothing is written', async () => {
@@ -159,9 +160,10 @@ describe('task attachments', () => {
   it('validates the index the same way when only listing', async () => {
     const { of, execute } = taskWithAttachments();
     for (const index of [-1, 1.5, Number.NaN]) {
-      await expect(selectAttachments(of, 'Screenshots', index)).rejects.toThrow(
-        'Invalid arguments'
-      );
+      await expect(selectAttachments(of, 'Screenshots', index)).rejects.toMatchObject({
+        statusCode: 400,
+        message: expect.stringContaining('Invalid arguments'),
+      });
     }
     expect(execute).not.toHaveBeenCalled();
     await expect(selectAttachments(of, 'Screenshots', 9)).rejects.toMatchObject({
@@ -197,6 +199,26 @@ describe('task attachments', () => {
       message: expect.stringContaining('changed while saving'),
     });
     expect(await readdir(directory)).toEqual([]);
+  });
+
+  it('refuses an attachment renamed between listing and reading', async () => {
+    const { of } = taskWithAttachments();
+    const read = of.getTaskAttachment.bind(of);
+    of.getTaskAttachment = async (id, index) => ({ ...(await read(id, index)), filename: 'x.png' });
+    await expect(saveTaskAttachments(of, 'Screenshots', await scratch(), 0)).rejects.toMatchObject({
+      statusCode: 409,
+    });
+  });
+
+  it('reports a directory it cannot use as a CLI error', async () => {
+    const { of } = taskWithAttachments();
+    const file = join(await scratch(), 'plain-file');
+    await writeFile(file, '');
+    await expect(saveTaskAttachments(of, 'Screenshots', join(file, 'sub'))).rejects.toMatchObject({
+      name: 'OmniFocusCliError',
+      statusCode: 500,
+      message: expect.stringContaining('ENOTDIR'),
+    });
   });
 
   it('gives an attachment read a longer timeout and a larger output cap', async () => {
