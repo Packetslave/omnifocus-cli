@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { link, lstat, mkdir, unlink, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, link, lstat, mkdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 import { OmniFocusCliError } from './errors.js';
 import { attachmentReference, parseArguments } from './mutations.js';
@@ -19,7 +20,7 @@ const nameKey = (name: string) => name.normalize('NFC').toLowerCase();
 export function attachmentFilenames(attachments: TaskAttachment[]): Map<number, string> {
   const safe = attachments.map((a) => {
     // oxlint-disable-next-line no-control-regex -- stripping control characters is the point
-    const name = basename(a.filename.replace(/\\/g, '/')).replace(/[\u0000-\u001f]/g, '_');
+    const name = basename(a.filename.replace(/\\/g, '/')).replace(/[\u0000-\u001f\u007f:]/g, '_');
     return name && name !== '.' && name !== '..' ? name : `attachment-${a.index}`;
   });
   const counts = new Map<string, number>();
@@ -66,20 +67,34 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-/** Writes all of `data` under a temporary name, then links it into place, never replacing a file. */
+/**
+ * Writes all of `data` under a temporary name, then links it into place, never
+ * replacing a file. Volumes without hard links (exFAT, many SMB shares) get an
+ * exclusive copy instead. The temporary file is removed on every path except
+ * the process being killed mid-write.
+ */
 async function writeNew(path: string, data: Buffer): Promise<void> {
   const temporary = join(resolve(path, '..'), `.of-attachment-${randomUUID()}.partial`);
-  await writeFile(temporary, data, { flag: 'wx' });
   try {
-    await link(temporary, path);
+    await writeFile(temporary, data, { flag: 'wx' });
+    try {
+      await link(temporary, path);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOTSUP' && code !== 'EPERM' && code !== 'EXDEV') throw error;
+      await copyFile(temporary, path, constants.COPYFILE_EXCL);
+    }
   } finally {
     await unlink(temporary).catch(() => {});
   }
 }
 
+const savedNote = (saved: number) =>
+  saved > 0 ? ` ${saved} earlier attachment(s) were saved.` : '';
+
 function writeFailure(path: string, error: unknown, saved: number): OmniFocusCliError {
   const code = (error as NodeJS.ErrnoException).code;
-  const already = saved > 0 ? ` ${saved} earlier attachment(s) were saved.` : '';
+  const already = savedNote(saved);
   if (code === 'EEXIST') {
     return new OmniFocusCliError(`${path} already exists; nothing was overwritten.${already}`, 409);
   }
@@ -117,9 +132,21 @@ export async function saveTaskAttachments(
         413
       );
     }
-    if (await exists(path)) throw writeFailure(path, { code: 'EEXIST' }, 0);
+    let taken: boolean;
+    try {
+      taken = await exists(path);
+    } catch (error) {
+      throw writeFailure(path, error, 0);
+    }
+    if (taken) throw writeFailure(path, { code: 'EEXIST' }, 0);
   }
-  if (writable.length > 0) await mkdir(directory, { recursive: true });
+  if (writable.length > 0) {
+    try {
+      await mkdir(directory, { recursive: true });
+    } catch (error) {
+      throw writeFailure(directory, error, 0);
+    }
+  }
 
   const results = [];
   let saved = 0;
@@ -129,11 +156,17 @@ export async function saveTaskAttachments(
       continue;
     }
     // By ID, so a name shared with another task cannot switch tasks mid-loop.
-    const fetched = await of.getTaskAttachment(taskId, attachment.index);
+    let fetched: Awaited<ReturnType<OmniFocus['getTaskAttachment']>>;
+    try {
+      fetched = await of.getTaskAttachment(taskId, attachment.index);
+    } catch (error) {
+      if (error instanceof Error) error.message += savedNote(saved);
+      throw error;
+    }
     const data = Buffer.from(fetched.base64, 'base64');
     if (fetched.filename !== attachment.filename || data.length !== attachment.bytes) {
       throw new OmniFocusCliError(
-        `Attachment ${attachment.index} changed while saving (now ${fetched.filename}, ${data.length} bytes); run it again`,
+        `Attachment ${attachment.index} changed while saving (now ${fetched.filename}, ${data.length} bytes); run it again.${savedNote(saved)}`,
         409
       );
     }
