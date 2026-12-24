@@ -50,6 +50,7 @@ export function createTaskCommand(): Command {
     .option('-f, --flagged', 'Show only flagged tasks that are not blocked')
     .option('-p, --project <name>', 'Filter by project')
     .option('-t, --tag <name>', 'Filter by tag')
+    .option('--parent <idOrName>', 'List the direct children of a task (not with --project)')
     .option('--completed', 'Include completed tasks')
     .option('-d, --dropped', 'Include dropped tasks')
     .action(
@@ -59,6 +60,7 @@ export function createTaskCommand(): Command {
           includeDropped: options.dropped,
           flagged: options.flagged,
           project: options.project,
+          parent: options.parent,
           tag: options.tag,
         };
         outputJson(await new OmniFocus().listTasks(filters));
@@ -135,10 +137,11 @@ export function createTaskCommand(): Command {
     .command('delete <idOrName>')
     .alias('rm')
     .description('Delete a task')
+    .option('--force', 'Delete a task that has subtasks, and its subtasks with it')
     .action(
-      withErrorHandling(async (idOrName) => {
+      withErrorHandling(async (idOrName, options) => {
         const of = new OmniFocus();
-        const { id, name } = await of.deleteTask(idOrName);
+        const { id, name } = await of.deleteTask(idOrName, { force: options.force });
         outputJson({ message: 'Task deleted successfully', id, name });
       })
     );

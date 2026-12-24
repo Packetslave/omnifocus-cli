@@ -172,7 +172,17 @@ export const taskFilters = z.strictObject({
     .optional()
     .describe('Only flagged tasks, leaving out those OmniFocus reports as blocked'),
   project: name.optional().describe('Filter by project ID or unique name'),
+  parent: name
+    .optional()
+    .describe('List the direct children of this task (ID or unique name); not with project'),
   tag: name.optional().describe('Filter by tag ID, name, or path'),
+});
+export const taskDeletion = z.strictObject({
+  idOrName: name.describe('Task ID or unique name'),
+  force: z
+    .boolean()
+    .optional()
+    .describe('Required to delete a task that has subtasks, which are deleted with it'),
 });
 export const projectFilters = z.strictObject({
   includeCompleted: z.boolean().optional().describe('Include completed projects'),
