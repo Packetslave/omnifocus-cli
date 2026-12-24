@@ -12,6 +12,7 @@ import {
   tagListOptions,
   tagUpdate,
   taskCreate,
+  taskDeletion,
   taskFilters,
   taskEdit,
 } from '../lib/mutations.js';
@@ -131,10 +132,11 @@ export const TOOLS: ToolDefinition[] = [
   ),
   tool({
     name: 'delete_task',
-    description: 'Delete a task and its children. Use drop_task to keep history.',
+    description:
+      'Delete a task. A task with subtasks needs force, and its subtasks are deleted with it. Use drop_task to keep history.',
     readOnly: false,
-    inputSchema: reference('Task ID or unique name'),
-    run: (of, { idOrName }) => of.deleteTask(idOrName),
+    inputSchema: taskDeletion,
+    run: (of, { idOrName, force }) => of.deleteTask(idOrName, { force }),
   }),
   tool({
     name: 'search_tasks',

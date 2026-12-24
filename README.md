@@ -32,6 +32,7 @@ of task list                        # List active tasks
 of task list --flagged              # Flagged tasks that are not blocked
 of task list --project "Work"       # Filter by project ID or unique name
 of task list --tag "urgent"         # Filter by tag ID, name, or path
+of task list --parent "Work"        # Direct children of a task, in order (not with --project)
 of task list --completed            # Include completed
 of task list --dropped              # Include dropped
 of task list --completed --dropped  # Include both
@@ -63,7 +64,8 @@ of task update <name|id> [options]
   --note <text>                     # Replace the note
 
 of task view <name|id>              # View details
-of task delete <name|id>            # Delete task
+of task delete <name|id>            # Delete task; one with subtasks needs --force,
+                                    # and deletes its subtasks too
 
 of task attachments <name|id>       # List attachments: index, filename, bytes
   --save <dir>                      # Write them into <dir>; never overwrites
@@ -458,7 +460,8 @@ Use `project` for the project root or the top of the Inbox.
 
 `get_task`, `list_inbox`, and other task results expose `parentTaskId` and the
 ordered `childTaskIds` of direct children. Child IDs include completed and
-dropped children, which can be fetched with `get_task`. `list_inbox` lists
+dropped children, which can be fetched with `get_task`, or listed with
+`list_tasks {"parent":"<id>"}`, which applies the usual completed and dropped filters. `list_inbox` lists
 remaining tasks and subtasks. Inbox tasks have `projectId: null` at every depth.
 
 To reorder a project, pass either `before` or `after` to `update_project`, or

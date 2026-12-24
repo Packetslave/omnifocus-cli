@@ -1149,12 +1149,16 @@ export function listTasks(args: {
   includeDropped?: boolean;
   flagged?: boolean;
   project?: string;
+  parent?: string;
   tag?: string;
 }) {
+  if (args.project && args.parent) fail('invalid', 'Filter by project or by parent, not both');
   const project = args.project ? resolveProject(args.project) : null;
+  // A parent lists its direct children only, in OmniFocus order.
+  const parent = args.parent ? resolveTask(args.parent) : null;
   const tagFilter = args.tag ? tagsMatching(args.tag) : null;
   const results = [];
-  for (const task of project ? project.flattenedTasks : flattenedTasks) {
+  for (const task of parent ? parent.tasks : project ? project.flattenedTasks : flattenedTasks) {
     if (!args.includeCompleted && task.completed) continue;
     if (!args.includeDropped && !task.effectiveActive) continue;
     // Next, DueSoon, and Overdue are all available; only Blocked is not.
@@ -1238,10 +1242,17 @@ export function updateTask(args: { idOrName: string; changes: TaskChanges }) {
   return serializeTask(task);
 }
 
-export function deleteTask(args: { idOrName: string }) {
+export function deleteTask(args: { idOrName: string; force?: boolean }) {
   const task = resolveTask(args.idOrName);
   if (isProjectRoot(task)) {
     fail('invalid', `${task.name} is a project; delete it as a project, not as a task`);
+  }
+  const children = task.tasks.length;
+  if (children > 0 && !args.force) {
+    fail(
+      'invalid',
+      `${task.name} has ${children} subtask${children === 1 ? '' : 's'}, which deleting it would delete too; pass force (--force) to delete them all`
+    );
   }
   return deleteVerified(task, () => flattenedTasks, 'Task');
 }

@@ -23,6 +23,7 @@ import {
   tagListOptions,
   tagUpdate,
   taskCreate,
+  taskDeletion,
   taskFilters,
   taskUpdate,
 } from './mutations.js';
@@ -176,8 +177,8 @@ export class OmniFocus {
     return this.write(omni.updateTask, { idOrName, changes });
   }
 
-  async deleteTask(idOrName: string): Promise<Deleted> {
-    return this.write(omni.deleteTask, { idOrName });
+  async deleteTask(idOrName: string, options: { force?: boolean } = {}): Promise<Deleted> {
+    return this.write(omni.deleteTask, parseArguments(taskDeletion, { idOrName, ...options }));
   }
 
   async searchTasks(query: string): Promise<Task[]> {
