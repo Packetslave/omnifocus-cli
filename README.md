@@ -72,9 +72,14 @@ of task attachments <name|id>       # List attachments: index, filename, bytes
 
 Attachments include images pasted into a note, which leave the note itself
 almost empty. Each saved file keeps its OmniFocus name, minus any path parts;
-names that repeat within a task (OmniFocus calls many screenshots `Image.png`)
-get their index before the extension. Each file crosses the bridge whole, so
-one attachment is limited to about 96 MB. MCP clients can list attachments with
+names that repeat within a task, ignoring case (OmniFocus calls many
+screenshots `Image.png`), get their index before the extension. Only regular
+files are saved: a package such as `.rtfd` lists with `bytes: null` and is
+reported as skipped. Linked files (references to files outside OmniFocus) are
+not attachments and are not listed. Each file crosses the bridge whole, so one
+attachment is limited to 95 MB; live use has been checked with files up to
+about 5 MB. Saving checks every target before fetching anything and never
+overwrites a file. MCP clients can list attachments with
 `list_task_attachments`; there is no MCP tool that returns file contents.
 
 ### Projects
@@ -298,7 +303,7 @@ tailscale serve --bg --https=8443 http://127.0.0.1:3939
 claude mcp add --transport http omnifocus https://<machine>.<tailnet>.ts.net:8443/mcp
 ```
 
-Full mode is the default (38 tools, counting `search_tools`). Use `--mode read-only` for the 17-tool read-only allowlist; direct calls to excluded tools are rejected, including `list_perspective_tasks` because it changes the front window.
+Full mode is the default (39 tools, counting `search_tools`). Use `--mode read-only` for the 18-tool read-only allowlist; direct calls to excluded tools are rejected, including `list_perspective_tasks` because it changes the front window.
 
 For an authenticated public reverse proxy, require Cloudflare Access JWT validation at the origin:
 

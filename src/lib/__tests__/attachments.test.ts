@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { attachmentFilenames, saveTaskAttachments } from '../attachments.js';
+import { attachmentFilenames, saveTaskAttachments, selectAttachments } from '../attachments.js';
+import { MAX_ATTACHMENT_BYTES } from '../omnifocus.js';
 import { FakeFileWrapper } from './fixtures/fake-database.js';
 import { fakeOmniFocus } from './fixtures/fake-omnifocus.js';
 
@@ -50,10 +51,26 @@ describe('attachmentFilenames', () => {
     ]);
     expect([...names.values()]).toEqual(['passwd', 'evil.txt', 'attachment-2', 'attachment-3']);
   });
+
+  it('never maps two attachments to one name, ignoring case', () => {
+    const names = attachmentFilenames([
+      info(0, 'Image.png'),
+      info(1, 'Image.png'),
+      info(2, 'Image-1.png'),
+      info(3, 'photo.PNG'),
+      info(4, 'Photo.png'),
+      info(5, 'a\u0000b'),
+    ]);
+    const values = [...names.values()];
+    expect(new Set(values.map((v) => v.toLowerCase())).size).toBe(values.length);
+    expect(names.get(2)).toBe('Image-1.png');
+    expect(names.get(1)).toBe('Image-1-2.png');
+    expect(names.get(5)).toBe('a_b');
+  });
 });
 
 describe('task attachments', () => {
-  it('lists index, filename, and size, with null for a wrapper without contents', async () => {
+  it('lists index, filename, and size, with null for a non-file, without reading its contents', async () => {
     const { of, task } = taskWithAttachments();
     expect(await of.listTaskAttachments(idOf(task))).toEqual({
       taskId: idOf(task),
@@ -106,5 +123,87 @@ describe('task attachments', () => {
     await expect(saveTaskAttachments(of, 'Screenshots', await scratch(), 9)).rejects.toMatchObject({
       statusCode: 404,
     });
+  });
+
+  it('saves every regular file, reports the rest as skipped, and leaves no temporary files', async () => {
+    const { of } = taskWithAttachments();
+    const directory = await scratch();
+    const saved = await saveTaskAttachments(of, 'Screenshots', directory);
+    expect(saved).toEqual([
+      { index: 0, filename: 'Image.png', bytes: 5, path: join(directory, 'Image-0.png') },
+      { index: 1, filename: 'Image.png', bytes: 7, path: join(directory, 'Image-1.png') },
+      { index: 2, filename: 'Folder', bytes: null, path: null, skipped: 'no file contents' },
+    ]);
+    expect((await readdir(directory)).sort()).toEqual(['Image-0.png', 'Image-1.png']);
+  });
+
+  it('checks every target before fetching anything', async () => {
+    const { of, execute } = taskWithAttachments();
+    const directory = await scratch();
+    await writeFile(join(directory, 'Image-1.png'), 'keep');
+    await expect(saveTaskAttachments(of, 'Screenshots', directory)).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(await readdir(directory)).toEqual(['Image-1.png']);
+  });
+
+  it('does not create the directory when nothing is written', async () => {
+    const { of } = taskWithAttachments();
+    const directory = join(await scratch(), 'new');
+    const saved = await saveTaskAttachments(of, 'Screenshots', directory, 2);
+    expect(saved).toMatchObject([{ index: 2, skipped: 'no file contents' }]);
+    await expect(readdir(directory)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('validates the index the same way when only listing', async () => {
+    const { of, execute } = taskWithAttachments();
+    for (const index of [-1, 1.5, Number.NaN]) {
+      await expect(selectAttachments(of, 'Screenshots', index)).rejects.toThrow(
+        'Invalid arguments'
+      );
+    }
+    expect(execute).not.toHaveBeenCalled();
+    await expect(selectAttachments(of, 'Screenshots', 9)).rejects.toMatchObject({
+      statusCode: 404,
+    });
+  });
+
+  it('refuses an attachment too large for the bridge before fetching it', async () => {
+    const { of, task } = taskWithAttachments();
+    of.listTaskAttachments = async () => ({
+      taskId: idOf(task),
+      attachments: [{ index: 0, filename: 'big.mov', bytes: MAX_ATTACHMENT_BYTES + 1 }],
+    });
+    of.getTaskAttachment = async () => {
+      throw new Error('fetched');
+    };
+    await expect(saveTaskAttachments(of, 'Screenshots', await scratch())).rejects.toMatchObject({
+      statusCode: 413,
+    });
+  });
+
+  it('refuses an attachment that changed between listing and reading', async () => {
+    const { of } = taskWithAttachments();
+    const directory = await scratch();
+    of.getTaskAttachment = async (_id, index) => ({
+      index,
+      filename: 'Image.png',
+      bytes: 3,
+      base64: Buffer.from('new').toString('base64'),
+    });
+    await expect(saveTaskAttachments(of, 'Screenshots', directory, 0)).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining('changed while saving'),
+    });
+    expect(await readdir(directory)).toEqual([]);
+  });
+
+  it('gives an attachment read a longer timeout and a larger output cap', async () => {
+    const { of, execute } = taskWithAttachments();
+    await of.getTaskAttachment('Screenshots', 0);
+    // The fake's mock declares only the script; the bridge passes timeout and cap after it.
+    const [, ...limits] = execute.mock.calls[0] as unknown[];
+    expect(limits).toEqual([120_000, 128 * 1024 * 1024]);
   });
 });

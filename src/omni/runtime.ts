@@ -1169,12 +1169,17 @@ export function getTask(args: { idOrName: string }) {
   return serializeTask(resolveTask(args.idOrName));
 }
 
-/** `bytes` is null when the attachment has no file contents, such as a directory wrapper. */
+/**
+ * `bytes` is null for anything but a regular file, such as a package (.rtfd)
+ * or a link: only a regular file's `contents` is read, because NSFileWrapper
+ * raises on `regularFileContents` for the others.
+ */
 export function serializeAttachment(file: FileWrapper, index: number) {
+  const contents = file.type === FileWrapper.Type.File ? file.contents : null;
   return {
     index,
     filename: file.preferredFilename || file.filename || '',
-    bytes: file.contents ? file.contents.length : null,
+    bytes: contents ? contents.length : null,
   };
 }
 
@@ -1190,8 +1195,8 @@ export function getTaskAttachment(args: { idOrName: string; index: number }) {
   const task = resolveTask(args.idOrName);
   const file = task.attachments[args.index];
   if (!file) fail('not_found', `Task has no attachment at index ${args.index}`);
-  const contents = file.contents;
-  if (!contents) fail('invalid', `Attachment ${args.index} has no file contents`);
+  const contents = file.type === FileWrapper.Type.File ? file.contents : null;
+  if (!contents) fail('invalid', `Attachment ${args.index} is not a regular file`);
   return { ...serializeAttachment(file, args.index), base64: contents.toBase64() };
 }
 

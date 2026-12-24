@@ -58,6 +58,8 @@ import type {
 const PERSPECTIVE_TIMEOUT_MS = 60_000;
 const ATTACHMENT_TIMEOUT_MS = 120_000;
 const ATTACHMENT_MAX_OUTPUT_BYTES = 128 * 1024 * 1024;
+/** The largest attachment whose base64 fits ATTACHMENT_MAX_OUTPUT_BYTES, with room for the envelope. */
+export const MAX_ATTACHMENT_BYTES = 95 * 1024 * 1024;
 
 export class OmniFocus {
   private executeJXA = runOsascript;

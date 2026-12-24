@@ -1,39 +1,99 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import { basename, extname, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { link, lstat, mkdir, unlink, writeFile } from 'node:fs/promises';
+import { basename, extname, join, resolve } from 'node:path';
 import { OmniFocusCliError } from './errors.js';
-import type { OmniFocus } from './omnifocus.js';
+import { attachmentReference, parseArguments } from './mutations.js';
+import { MAX_ATTACHMENT_BYTES, type OmniFocus } from './omnifocus.js';
 import type { TaskAttachment } from '../types.js';
+
+/** Case-insensitive, as the default APFS volume compares names. */
+const nameKey = (name: string) => name.normalize('NFC').toLowerCase();
 
 /**
  * Maps each attachment index to a filename that is safe to write into one
- * directory. Attachment names sync in from other devices, so path parts are
- * stripped; OmniFocus names many screenshots "Image.png", so a shared name
- * gets its index before the extension.
+ * directory. Attachment names sync in from other devices, so path parts and
+ * control characters are removed; OmniFocus names many screenshots
+ * "Image.png", so a name that repeats (ignoring case) gets its index before
+ * the extension, and a suffixed name that is still taken gets another.
  */
 export function attachmentFilenames(attachments: TaskAttachment[]): Map<number, string> {
   const safe = attachments.map((a) => {
-    const name = basename(a.filename.replace(/\\/g, '/'));
+    // oxlint-disable-next-line no-control-regex -- stripping control characters is the point
+    const name = basename(a.filename.replace(/\\/g, '/')).replace(/[\u0000-\u001f]/g, '_');
     return name && name !== '.' && name !== '..' ? name : `attachment-${a.index}`;
   });
   const counts = new Map<string, number>();
-  for (const name of safe) counts.set(name, (counts.get(name) ?? 0) + 1);
+  for (const name of safe) counts.set(nameKey(name), (counts.get(nameKey(name)) ?? 0) + 1);
 
+  const used = new Set<string>();
   const result = new Map<number, string>();
   attachments.forEach((a, i) => {
     const name = safe[i];
     const ext = extname(name);
-    result.set(
-      a.index,
-      counts.get(name) === 1 ? name : `${name.slice(0, name.length - ext.length)}-${a.index}${ext}`
-    );
+    const stem = name.slice(0, name.length - ext.length);
+    let candidate = counts.get(nameKey(name)) === 1 ? name : `${stem}-${a.index}${ext}`;
+    for (
+      let n = 2;
+      used.has(nameKey(candidate)) || (candidate !== name && counts.has(nameKey(candidate)));
+      n++
+    ) {
+      candidate = `${stem}-${a.index}-${n}${ext}`;
+    }
+    used.add(nameKey(candidate));
+    result.set(a.index, candidate);
   });
   return result;
 }
 
+/** A task's attachments, or the one at `index`, which must exist. */
+export async function selectAttachments(of: OmniFocus, idOrName: string, index?: number) {
+  if (index !== undefined) parseArguments(attachmentReference, { idOrName, index });
+  const { taskId, attachments } = await of.listTaskAttachments(idOrName);
+  const selected = index === undefined ? attachments : attachments.filter((a) => a.index === index);
+  if (index !== undefined && selected.length === 0) {
+    throw new OmniFocusCliError(`Task has no attachment at index ${index}`, 404);
+  }
+  return { taskId, attachments, selected };
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+/** Writes all of `data` under a temporary name, then links it into place, never replacing a file. */
+async function writeNew(path: string, data: Buffer): Promise<void> {
+  const temporary = join(resolve(path, '..'), `.of-attachment-${randomUUID()}.partial`);
+  await writeFile(temporary, data, { flag: 'wx' });
+  try {
+    await link(temporary, path);
+  } finally {
+    await unlink(temporary).catch(() => {});
+  }
+}
+
+function writeFailure(path: string, error: unknown, saved: number): OmniFocusCliError {
+  const code = (error as NodeJS.ErrnoException).code;
+  const already = saved > 0 ? ` ${saved} earlier attachment(s) were saved.` : '';
+  if (code === 'EEXIST') {
+    return new OmniFocusCliError(`${path} already exists; nothing was overwritten.${already}`, 409);
+  }
+  return new OmniFocusCliError(
+    `Could not write ${path}: ${(error as Error).message}.${already}`,
+    500
+  );
+}
+
 /**
  * Writes a task's attachments, or the one at `index`, into `directory`.
- * Never overwrites: a file that already exists fails the call, and files
- * written before it stay in place.
+ * Attachments without file contents (a directory wrapper) are reported as
+ * skipped. Never overwrites: every target is checked before anything is
+ * fetched, and each file is linked into place only once it is fully written.
  */
 export async function saveTaskAttachments(
   of: OmniFocus,
@@ -41,33 +101,49 @@ export async function saveTaskAttachments(
   directory: string,
   index?: number
 ) {
-  const { taskId, attachments } = await of.listTaskAttachments(idOrName);
-  const selected = index === undefined ? attachments : attachments.filter((a) => a.index === index);
-  if (index !== undefined && selected.length === 0) {
-    throw new OmniFocusCliError(`Task has no attachment at index ${index}`, 404);
-  }
-
-  await mkdir(directory, { recursive: true });
+  if (directory.trim() === '') throw new OmniFocusCliError('--save needs a directory', 400);
+  const { taskId, attachments, selected } = await selectAttachments(of, idOrName, index);
   const names = attachmentFilenames(attachments);
-  const saved = [];
-  for (const attachment of selected) {
-    // By ID, so a name shared with another task cannot switch tasks mid-loop.
-    const { base64 } = await of.getTaskAttachment(taskId, attachment.index);
-    const data = Buffer.from(base64, 'base64');
-    if (attachment.bytes !== null && data.length !== attachment.bytes) {
+  const plan = selected.map((attachment) => ({
+    attachment,
+    path: resolve(directory, names.get(attachment.index) as string),
+  }));
+
+  const writable = plan.filter(({ attachment }) => attachment.bytes !== null);
+  for (const { attachment, path } of writable) {
+    if ((attachment.bytes as number) > MAX_ATTACHMENT_BYTES) {
       throw new OmniFocusCliError(
-        `Attachment ${attachment.index} decoded to ${data.length} bytes, expected ${attachment.bytes}`,
-        500
+        `Attachment ${attachment.index} is ${attachment.bytes} bytes; the bridge carries at most ${MAX_ATTACHMENT_BYTES}`,
+        413
       );
     }
-    const path = resolve(directory, names.get(attachment.index) as string);
-    try {
-      await writeFile(path, data, { flag: 'wx' });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      throw new OmniFocusCliError(`${path} already exists; choose another directory`, 409);
-    }
-    saved.push({ ...attachment, path });
+    if (await exists(path)) throw writeFailure(path, { code: 'EEXIST' }, 0);
   }
-  return saved;
+  if (writable.length > 0) await mkdir(directory, { recursive: true });
+
+  const results = [];
+  let saved = 0;
+  for (const { attachment, path } of plan) {
+    if (attachment.bytes === null) {
+      results.push({ ...attachment, path: null, skipped: 'no file contents' });
+      continue;
+    }
+    // By ID, so a name shared with another task cannot switch tasks mid-loop.
+    const fetched = await of.getTaskAttachment(taskId, attachment.index);
+    const data = Buffer.from(fetched.base64, 'base64');
+    if (fetched.filename !== attachment.filename || data.length !== attachment.bytes) {
+      throw new OmniFocusCliError(
+        `Attachment ${attachment.index} changed while saving (now ${fetched.filename}, ${data.length} bytes); run it again`,
+        409
+      );
+    }
+    try {
+      await writeNew(path, data);
+    } catch (error) {
+      throw writeFailure(path, error, saved);
+    }
+    saved++;
+    results.push({ ...attachment, path });
+  }
+  return results;
 }

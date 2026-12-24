@@ -3,7 +3,7 @@ import { outputJson } from '../lib/output.js';
 import { parseBoolean, parseNumber, withErrorHandling } from '../lib/command-utils.js';
 import { OmniFocus } from '../lib/omnifocus.js';
 import { parseDateTime } from '../lib/dates.js';
-import { saveTaskAttachments } from '../lib/attachments.js';
+import { saveTaskAttachments, selectAttachments } from '../lib/attachments.js';
 import type { TaskFilters, UpdateTaskOptions } from '../types.js';
 
 export function configureTaskCreation(command: Command): void {
@@ -167,12 +167,7 @@ export function createTaskCommand(): Command {
           outputJson(await saveTaskAttachments(of, idOrName, options.save, options.index));
           return;
         }
-        const { attachments } = await of.listTaskAttachments(idOrName);
-        outputJson(
-          options.index === undefined
-            ? attachments
-            : attachments.filter((a) => a.index === options.index)
-        );
+        outputJson((await selectAttachments(of, idOrName, options.index)).selected);
       })
     );
 
