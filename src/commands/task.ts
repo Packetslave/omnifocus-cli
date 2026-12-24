@@ -1,4 +1,7 @@
 import { Command } from 'commander';
+import { mkdir, writeFile } from 'fs/promises';
+import { resolve } from 'path';
+import { attachmentFilenames } from '../lib/attachments.js';
 import { outputJson } from '../lib/output.js';
 import { withErrorHandling } from '../lib/command-utils.js';
 import { OmniFocus } from '../lib/omnifocus.js';
@@ -130,6 +133,46 @@ export function createTaskCommand(): Command {
         const of = new OmniFocus();
         const task = await of.getTask(idOrName);
         outputJson(task);
+      })
+    );
+
+  command
+    .command('attachments <idOrName>')
+    .description("List a task's attachments, or save them to a directory")
+    .option('-s, --save <dir>', 'Write the attachments into this directory (never overwrites)')
+    .option('-i, --index <n>', 'Only the attachment at this index (0-based)', (v) => Number(v))
+    .action(
+      withErrorHandling(async (idOrName, options) => {
+        const of = new OmniFocus();
+        const task = await of.getTask(idOrName);
+        const all = task.attachments ?? [];
+        const selected =
+          options.index === undefined ? all : all.filter((a) => a.index === options.index);
+        if (options.index !== undefined && selected.length === 0) {
+          throw new Error(`Task has no attachment at index ${options.index}`);
+        }
+        if (!options.save) {
+          outputJson(selected);
+          return;
+        }
+
+        await mkdir(options.save, { recursive: true });
+        const names = attachmentFilenames(all);
+        const saved = [];
+        for (const a of selected) {
+          // Fetch by resolved ID so a duplicate task name can't swap tasks mid-loop.
+          const { base64 } = await of.getTaskAttachment(task.id, a.index);
+          const data = Buffer.from(base64, 'base64');
+          if (a.bytes !== null && data.length !== a.bytes) {
+            throw new Error(
+              `Attachment ${a.index} decoded to ${data.length} bytes, expected ${a.bytes}`
+            );
+          }
+          const path = resolve(options.save, names.get(a.index) as string);
+          await writeFile(path, data, { flag: 'wx' });
+          saved.push({ ...a, path });
+        }
+        outputJson(saved);
       })
     );
 

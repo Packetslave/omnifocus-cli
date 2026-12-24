@@ -24,6 +24,7 @@ import type {
   UpdateTagOptions,
   Folder,
   FolderFilters,
+  AttachmentData,
 } from '../types.js';
 
 const execFileAsync = promisify(execFile);
@@ -275,7 +276,11 @@ export class OmniFocus {
     }
   `;
 
-  private async executeJXA(script: string, timeoutMs = 30000): Promise<string> {
+  private async executeJXA(
+    script: string,
+    timeoutMs = 30000,
+    maxBuffer = 10 * 1024 * 1024
+  ): Promise<string> {
     // Must be unique per call: the MCP server runs tool calls concurrently, and
     // two scripts written to the same timestamp-named file would silently run
     // whichever one landed last (e.g. a delete executing a list script).
@@ -286,7 +291,7 @@ export class OmniFocus {
 
       const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', tmpFile], {
         timeout: timeoutMs,
-        maxBuffer: 10 * 1024 * 1024,
+        maxBuffer,
       });
 
       return stdout.trim();
@@ -702,11 +707,42 @@ export class OmniFocus {
       ${this.OMNI_HELPERS}
       (() => {
         const task = findTask("${this.escapeString(idOrName)}");
-        return JSON.stringify(serializeTask(task));
+        const result = serializeTask(task);
+        result.attachments = task.attachments.map((f, i) => ({
+          index: i,
+          filename: f.preferredFilename || f.filename || "",
+          bytes: f.contents ? f.contents.length : null
+        }));
+        return JSON.stringify(result);
       })();
     `;
 
     const output = await this.executeJXA(this.wrapOmniScript(omniScript));
+    return JSON.parse(output);
+  }
+
+  async getTaskAttachment(idOrName: string, index: number): Promise<AttachmentData> {
+    if (!Number.isInteger(index) || index < 0) {
+      throw new Error(`Attachment index must be a non-negative integer, got: ${index}`);
+    }
+    const omniScript = `
+      ${this.OMNI_HELPERS}
+      (() => {
+        const task = findTask("${this.escapeString(idOrName)}");
+        const f = task.attachments[${index}];
+        if (!f) throw new Error("Task has no attachment at index ${index}");
+        if (!f.contents) throw new Error("Attachment ${index} is not a regular file");
+        return JSON.stringify({
+          index: ${index},
+          filename: f.preferredFilename || f.filename || "",
+          base64: f.contents.toBase64()
+        });
+      })();
+    `;
+
+    // shortcut: the whole file crosses osascript stdout as base64 (~1.33x its size),
+    // capped at 256 MB / 120 s; stream through a temp file if larger attachments matter.
+    const output = await this.executeJXA(this.wrapOmniScript(omniScript), 120000, 256 * 1024 * 1024);
     return JSON.parse(output);
   }
 

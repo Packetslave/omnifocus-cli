@@ -18,6 +18,21 @@ export interface Task {
   completionDate: string | null;
   added: string | null;
   modified: string | null;
+  /** Only populated by `getTask` (task view), not by list/search. */
+  attachments?: AttachmentInfo[];
+}
+
+export interface AttachmentInfo {
+  index: number;
+  filename: string;
+  /** null when the attachment is not a regular file (e.g. a directory wrapper). */
+  bytes: number | null;
+}
+
+export interface AttachmentData {
+  index: number;
+  filename: string;
+  base64: string;
 }
 
 export interface Project {
